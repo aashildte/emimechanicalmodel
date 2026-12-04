@@ -346,6 +346,49 @@ class CardiacModel(ABC):
             "active_strain",
         ], "Error: Unknown active model, please specify as 'active_stress' or 'active_strain'."
 
+
+        if self.dim == 2:
+            # 3D axisymmetric assumption: Z-axis widens identically to Y-axis
+            F33 = F[1, 1]   #df.sqrt(1.0 / F[0, 0])
+            
+            F_3d = df.as_tensor([[ F[0, 0], F[0, 1], 0],
+                              [ F[1, 0], F[1, 1], 0],
+                              [ 0,       0,       F33]])
+            F = df.variable(F_3d)
+            e1 = df.as_vector([self.fiber_dir[0], self.fiber_dir[1], 0.0])
+        else:
+            e1 = self.fiber_dir
+
+        if active_model == "active_stress":
+            J = df.det(F)
+            C = pow(J, -2/3) * F.T * F
+            I4 = df.inner(C * e1, e1)
+            psi_active = active_fn / 2.0 * (I4 - 1)
+            psi_passive = mat_model.get_strain_energy_term(F, e1)
+            psi_comp = comp_model.get_strain_energy_term(F, self.p)
+            psi = psi_active + psi_passive + psi_comp
+            P = df.diff(psi, F)
+        else:
+            a = df.Constant(1) - active_fn
+            sqrt_fun = a**(-0.5)
+            
+            # FIXED: F_a must be 3D to match our 3D-embedded F matrix
+            F_a = df.as_tensor(((a, 0, 0),
+                                (0, sqrt_fun, 0),
+                                (0, 0, sqrt_fun)))
+            
+            F_e = df.variable(F * df.inv(F_a))
+            psi_passive = mat_model.get_strain_energy_term(F_e)
+            psi_comp = comp_model.get_strain_energy_term(F_e, self.p)
+            psi = psi_passive + psi_comp
+            P = df.det(F_a) * df.diff(psi, F_e) * df.inv(F_a.T)
+
+        if self.dim == 2:
+            P = df.as_tensor([[P[0, 0], P[0, 1]],
+                              [P[1, 0], P[1, 1]]])
+
+
+        """
         if self.dim == 2:
             J2 = df.det(F)
 
@@ -400,7 +443,7 @@ class CardiacModel(ABC):
         if self.dim == 2:
             P = df.as_tensor([[P[0,0], P[0,1]],
                               [P[1,0], P[1,1]]])
-
+        """
         assert P.ufl_shape == df.grad(self.v).ufl_shape
 
         return P
@@ -630,7 +673,7 @@ class CardiacModel(ABC):
 
         return self.integrate_subdomain(1, subdomain_ids)
 
-    def evaluate_subdomain_stress(self, unit_vector, subdomain_ids):
+    def evaluate_subdomain_stress(self, unit_vector, subdomain_ids, absolute_value=False):
         """
 
         Args:
@@ -649,7 +692,10 @@ class CardiacModel(ABC):
         """
         v = self.F * unit_vector
         v /= df.sqrt(df.dot(v, v))
-        stress = df.inner(v, self.sigma * v)
+        if absolute_value:
+            stress = abs(df.inner(v, self.sigma * v))
+        else:
+            stress = df.inner(v, self.sigma * v)
 
         volume = self.calculate_volume(subdomain_ids)
         if volume < 1E-13:
@@ -684,7 +730,7 @@ class CardiacModel(ABC):
 
         return self.deformation.evaluate_shear_load(self.F, self.P)
 
-    def evaluate_subdomain_stress_fiber_dir(self, subdomain_ids, use_cartesian=True):
+    def evaluate_subdomain_stress_fiber_dir(self, subdomain_ids, use_cartesian=True, absolute_value=False):
         """
 
         Args:
@@ -700,11 +746,11 @@ class CardiacModel(ABC):
         else:
             unit_vector = self.fiber_dir
 
-        stress = self.evaluate_subdomain_stress(unit_vector, subdomain_ids)
+        stress = self.evaluate_subdomain_stress(unit_vector, subdomain_ids, absolute_value)
         return stress
 
 
-    def evaluate_subdomain_stress_sheet_dir(self, subdomain_ids, use_cartesian=True):
+    def evaluate_subdomain_stress_sheet_dir(self, subdomain_ids, use_cartesian=True, absolute_value=False):
         """
 
         Args:
@@ -721,10 +767,10 @@ class CardiacModel(ABC):
         else:
             unit_vector = self.sheet_dir
 
-        return self.evaluate_subdomain_stress(unit_vector, subdomain_ids)
+        return self.evaluate_subdomain_stress(unit_vector, subdomain_ids, absolute_value)
 
     
-    def evaluate_subdomain_stress_fiber_sheet_dir(self, subdomain_ids, use_cartesian=True):
+    def evaluate_subdomain_stress_fiber_sheet_dir(self, subdomain_ids, use_cartesian=True, absolute_value=False):
         """
 
         Args:
@@ -753,7 +799,10 @@ class CardiacModel(ABC):
         s = self.F * e2
         s /= df.sqrt(df.dot(s, s))
 
-        stress = df.inner(f, self.sigma * s)
+        if absolute_value:
+            stress = abs(df.inner(f, self.sigma * s))
+        else:
+            stress = df.inner(f, self.sigma * s)
                 
         volume = self.calculate_volume(subdomain_ids)
         if volume < 1E-13:
@@ -950,8 +999,8 @@ class CardiacModel(ABC):
         
         relative_shortening = (disp_max - disp_min)/length
         
-        #if self.verbose:
-        print("relative shortening: ", relative_shortening*100, "(%)", flush=True)
+        if self.verbose:
+            print("relative shortening: ", relative_shortening*100, "(%)", flush=True)
 
         return relative_shortening
 

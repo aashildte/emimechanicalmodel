@@ -193,9 +193,7 @@ class Monitor:
                 "zlines",
                 "cytoskeleton",
                 "connections",
-                #"connections layer 2",
-                "nucleus", #substrate",
-                #"nucleus 2",
+                "nucleus",
                 ]
             subdomains = [
                 #[0],
@@ -204,7 +202,6 @@ class Monitor:
                 [3],
                 [4],
                 [5],
-                #[6],
             ]
              
             for (desc, subdomain) in zip(descriptions, subdomains):
@@ -218,6 +215,17 @@ class Monitor:
                 scalar_functions[f"stress_xydir_{desc}"] = partial(
                     model.evaluate_subdomain_stress_fiber_sheet_dir, subdomain_ids=subdomain
                 )
+                
+                scalar_functions[f"stress_xdir_{desc}_abs"] = partial(
+                    model.evaluate_subdomain_stress_fiber_dir, subdomain_ids=subdomain, absolute_value=True,
+                )
+                scalar_functions[f"stress_ydir_{desc}_abs"] = partial(
+                    model.evaluate_subdomain_stress_sheet_dir, subdomain_ids=subdomain, absolute_value=True,
+                )
+                scalar_functions[f"stress_xydir_{desc}_abs"] = partial(
+                    model.evaluate_subdomain_stress_fiber_sheet_dir, subdomain_ids=subdomain, absolute_value=True,
+                )
+
 
                 scalar_functions[f"strain_xdir_{desc}"] = partial(
                     model.evaluate_subdomain_strain_fiber_dir, subdomain_ids=subdomain

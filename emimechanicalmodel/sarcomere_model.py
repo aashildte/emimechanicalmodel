@@ -120,11 +120,10 @@ class SarcomereModel(CardiacModel):
 
         return angle_fn
 
+def _set_direction_vectors(self):
 
-    def _set_direction_vectors(self):
-        
         use_spatially_varying_fibers = (self.sarcomere_angles is not None)
-        
+
         if not use_spatially_varying_fibers:
             if self.dim==2:
                 self.fiber_dir = df.as_vector([1., 0.])
@@ -133,7 +132,7 @@ class SarcomereModel(CardiacModel):
                 self.fiber_dir = df.as_vector([1., 0., 0.])
                 self.sheet_dir = df.as_vector([0., 1., 0.])
             return
-        
+
         angle_fn = self._compute_sarcomere_angles()
 
         V = df.VectorFunctionSpace(self.mesh, "DG", 0)
@@ -175,15 +174,84 @@ class SarcomereModel(CardiacModel):
 
         self.fiber_dir = fiber_dir
         self.sheet_dir = sheet_dir
-        
-        
+        print("fiber direction set")
+
         with df.XDMFFile(self.mesh.mpi_comm(), "fiber_direction2.xdmf") as xdmf_fiber:
             xdmf_fiber.write(fiber_dir)
 
         with df.XDMFFile(self.mesh.mpi_comm(), "sheet_direction2.xdmf") as xdmf_sheet:
             xdmf_sheet.write(sheet_dir)
-        
 
+    def _sarcomere_weight(self):
+        """DG0 function: 1 in sarcomere cells, 0 elsewhere."""
+        Q = df.FunctionSpace(self.mesh, "DG", 0)
+        weight = df.Function(Q)
+        dofmap = Q.dofmap()
+        values = weight.vector().get_local()
+        for cell in df.cells(self.mesh):
+            idx = cell.index()
+            if 1 <= self.volumes[idx] < 2000:
+                values[dofmap.cell_dofs(idx)[0]] = 1.0
+        weight.vector().set_local(values)
+        weight.vector().apply("insert")
+        return weight
+
+
+    def _set_direction_vectors_new(self, smoothing_length=None):
+        use_spatially_varying_fibers = (self.sarcomere_angles is not None)
+
+        if not use_spatially_varying_fibers:
+            if self.dim == 2:
+                self.fiber_dir = df.as_vector([1., 0.])
+                self.sheet_dir = df.as_vector([0., 1.])
+            else:
+                self.fiber_dir = df.as_vector([1., 0., 0.])
+                self.sheet_dir = df.as_vector([0., 1., 0.])
+            return
+
+        ell = smoothing_length or 5.0 * self.mesh.hmax()    # mesh units (um), placeholder default
+        DG0 = df.FunctionSpace(self.mesh, "DG", 0)
+        CG1 = df.FunctionSpace(self.mesh, "CG", 1)
+
+        def fn(space, values):
+            f = df.Function(space)
+            f.vector().set_local(values)
+            f.vector().apply("insert")
+            return f
+
+        def smooth(values):
+            u, v = df.TrialFunction(CG1), df.TestFunction(CG1)
+            a = (u * v + ell**2 * df.dot(df.grad(u), df.grad(v))) * df.dx
+            sol = df.Function(CG1)
+            df.solve(a == fn(DG0, values) * v * df.dx, sol)
+            return sol.vector().get_local()
+
+        theta = self._compute_sarcomere_angles().vector().get_local()
+        w = self._sarcomere_weight().vector().get_local()
+
+        # sarcomere orientation tensor e(x)e, averaged over sarcomere cells only
+        den = np.maximum(smooth(w), 1e-12)
+        qxx = smooth(w * np.cos(theta)**2) / den
+        qxy = smooth(w * np.cos(theta) * np.sin(theta)) / den
+        qyy = smooth(w * np.sin(theta)**2) / den
+        th = 0.5 * np.arctan2(2 * qxy, qxx - qyy)
+
+        V = df.VectorFunctionSpace(self.mesh, "CG", 1)
+        assign = df.FunctionAssigner(V, [CG1, CG1]).assign
+        fiber_dir = df.Function(V, name="Fiber direction")
+        sheet_dir = df.Function(V, name="Sheet direction")
+        assign(fiber_dir, [fn(CG1, np.cos(th)), fn(CG1, np.sin(th))])
+        assign(sheet_dir, [fn(CG1, -np.sin(th)), fn(CG1, np.cos(th))])   # 90 degrees from the fiber
+
+        self.fiber_dir = fiber_dir
+        self.sheet_dir = sheet_dir
+        print("fiber direction set")
+
+        with df.XDMFFile(self.mesh.mpi_comm(), "fiber_direction2.xdmf") as xdmf_fiber:
+            xdmf_fiber.write(fiber_dir)
+        with df.XDMFFile(self.mesh.mpi_comm(), "sheet_direction2.xdmf") as xdmf_sheet:
+            xdmf_sheet.write(sheet_dir)
+     
     def set_subdomains(self, volumes):
         mesh = volumes.mesh()
         mpi_comm = MPI.COMM_WORLD

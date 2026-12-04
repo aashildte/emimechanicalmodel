@@ -26,38 +26,44 @@ def sobol_analysis_generic(N_base, input_folder, iso):
     k = 5
     #N = (2 * k + 2) * N_base
     N = (k + 2) * N_base
-    M = 32
+    M = 47
     Y = np.zeros((N, M))
 
     for i in range(N):
         fname = os.path.join(input_folder, f"results_iso_{iso}_{i}.npy")
         try:
             arr = np.load(fname)
-            print(arr)
+            #print(arr[1], end=" ")
         except Exception:
-            print(f"Missing or unreadable file: {fname}")
-            arr = np.zeros(30) 
-            exit(1)
+            #print(f"Missing or unreadable file: {fname}")
+            print(i, end=" ")
+            #arr = np.zeros(M) 
         if arr.shape[0] != M:
             print(f"Unexpected shape in {fname}: {arr.shape}")
             exit(1)
         
-        globals_ = arr[:2]
-        domains  = arr[2:].reshape(5, 6)
-        domains  = domains[:, [3, 4, 5, 0, 1, 2]]
-        arr      = np.concatenate([globals_, domains.reshape(-1)])
-
         Y[i, :] = arr
     
     S = {}
     for m in range(M):
-        #print(Y[:,m])
-        S[m] = sobol.analyze(problem, Y[:, m], calc_second_order=False)
-    
-    #print(S)
-    #exit()
 
+        y = Y[:, m]
+        mean_abs = np.mean(np.abs(y))
+        cv = np.std(y) / mean_abs
+
+        # Skip outputs with near-zero magnitude
+        #if mean_abs < 1e-3:
+        #    print(f"Skipping metric {m}: mean(abs)={np.mean(np.abs(y)):.3e}")
+        #    #S[m] = np.zeros(M)
+        #    n = problem["num_vars"]
+        #    S[m] = {k: np.zeros(n) for k in ["S1", "S1_conf", "ST", "ST_conf"]}
+        #    continue
+
+        S[m] = sobol.analyze(problem, y, calc_second_order=False)
+    
     return S
+
+
 
 def main():
     parser = argparse.ArgumentParser()

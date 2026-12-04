@@ -17,7 +17,7 @@ def init_SA_problem(N):
     problem = {
         "num_vars": 5,
         "names": ["a_i_sarcomeres", "a_i_zlines", "a_i_cytoskeleton", "a_i_connections", "a_i_nucleus"],
-        "bounds": [[0.03, 30] for _ in range(5)],
+        "bounds": [[0.2, 20] for _ in range(5)],
     }
     
     param_values = saltelli.sample(problem, N, calc_second_order=False)

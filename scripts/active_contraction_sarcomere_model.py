@@ -147,24 +147,27 @@ def read_cl_args():
 
 time = np.linspace(0, time_max, num_time_steps)  # ms
 active_values = compute_active_component(time)
-active_values *= 750*tension_scale
+active_values *= 100*tension_scale
 
 peak_index = np.argmax(active_values)
 # load mesh, subdomains
 
 mesh, volumes, angles = load_mesh_sarcomere(mesh_file, verbose)
+angles = np.load("fields/sarcomere_angles_per_myofibril.npy")
+#angles = np.load("fields/sarcomere_angles_random.npy")
+
 nucleus_angles = np.load(mesh_file.split(".")[0] + "_nuclei_angles.npy", allow_pickle=True).item()["angles"]
 
 enable_monitor = True  # save output if != None
 
 material_params = {
-        "a_i_sarcomeres" : 1.0*sarcomere_scale,
-        "a_if_sarcomeres" : 5.0*sarcomere_scale_af,
-        "a_i_zlines": 29.94146484, #8.0*zline_scale,
-        "a_i_connections" : 1.0*connections_scale,
-        "a_i_cytoskeleton" : 0.25*cytoskeleton_scale,
-        "a_if_cytoskeleton" : 5.0,
-        "a_i_nucleus" : 1.0*nucleus_scale,
+        "a_i_sarcomeres" : 5.0*sarcomere_scale,
+        "a_if_sarcomeres" : 5.0*sarcomere_scale,
+        "a_i_zlines": 375.0*zline_scale,
+        "a_i_connections" : 5.0*connections_scale,
+        "a_i_cytoskeleton" : 2.0*cytoskeleton_scale,
+        "a_if_cytoskeleton" : 5.0*cytoskeleton_scale,
+        "a_i_nucleus" : 20.0*nucleus_scale,
         }
 
 model = SarcomereModel(
@@ -179,6 +182,12 @@ model = SarcomereModel(
     verbose=verbose,
     isometric=isometric,
 )
+#df.File("fields/fiber_dir_sarcomere_angles_random.pvd") << model.fiber_dir
+#with df.XDMFFile(mesh.mpi_comm(), "fields2/fiber_dir_sarcomere_angles_original.xdmf") as xdmf_sheet:
+#    U2 = df.VectorFunctionSpace(mesh, "DG", 0)
+#    f_dir = df.project(model.fiber_dir, U2)
+#    xdmf_sheet.write(f_dir)
+#exit(0)
 
 material_params["Ta"] = tension_scale
 
@@ -205,7 +214,7 @@ for i in range(num_time_steps):
     if verbose >= 1 and MPI.COMM_WORLD.Get_rank() == 0:
         print(f"Time step {i+1} / {num_time_steps}", flush=True)
    
-    if i==136:
+    if i==np.argmax(active_values):
         project = True
     else:
         project = False
@@ -215,6 +224,9 @@ for i in range(num_time_steps):
     model.update_active_fn(a_str)
     model.solve(project=project)
     
+    sh = model.evaluate_average_shortening()
+    lo = model.evaluate_normal_load()
+    print("sh: ", sh, "load: ", lo, flush=True)
 
     if enable_monitor:
         monitor.update_scalar_functions(time_pt)

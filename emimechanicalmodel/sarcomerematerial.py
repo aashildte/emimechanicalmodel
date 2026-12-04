@@ -65,17 +65,18 @@ class EMIHolzapfelMaterial_with_substructures:
         subdomain_map,
         subdomains,
         sarcomere_scaling,
-        a_i_sarcomeres=df.Constant(1.0),
-        a_if_sarcomeres=df.Constant(2.0),
-        a_i_zlines=df.Constant(4.0),
-        a_i_cytoskeleton=df.Constant(0.5),
-        a_if_cytoskeleton=df.Constant(2.0),
-        a_i_connections=df.Constant(4.0),
-        a_i_nucleus=df.Constant(1.6),
+        a_i_sarcomeres=df.Constant(5.0),
+        a_if_sarcomeres=df.Constant(5.0),
+        a_i_zlines=df.Constant(60.0),
+        a_i_cytoskeleton=df.Constant(1.0),
+        a_if_cytoskeleton=df.Constant(5.0),
+        a_i_connections=df.Constant(5.0),
+        a_i_nucleus=df.Constant(10.0),
         a_e=df.Constant(1.0),
-        b_i=df.Constant(5.0),
-        b_f=df.Constant(5.0),
-        b_i_connections=df.Constant(15.0),
+        b_i=df.Constant(15.0),
+        b_f=df.Constant(15.0),
+        b_i_connections=df.Constant(30.0),
+        b_i_zlines=df.Constant(20.0),
     ):
         self.subdomain_map = subdomain_map
         self.subdomains = subdomains
@@ -113,15 +114,14 @@ class EMIHolzapfelMaterial_with_substructures:
         )
 
         a_f = (
-            a_if_sarcomeres   * xi_nucleus
-          + a_if_sarcomeres   * sarcomere_scaling
+          a_if_sarcomeres   * sarcomere_scaling
           + a_if_cytoskeleton * xi_cytoskeleton
           + a_if_cytoskeleton * xi_connections
         )
         
         b = (
             b_i               * xi_sarcomeres
-          + b_i               * xi_zlines
+          + b_i_zlines        * xi_zlines
           + b_i               * xi_cytoskeleton
           + b_i_connections   * xi_connections
           + b_i               * xi_nucleus
@@ -140,7 +140,7 @@ class EMIHolzapfelMaterial_with_substructures:
             self.b_f,
         )
 
-        dim = 3
+        dim = 3          # for F a 3x3 tensor
         J = df.det(F)
         C = F.T * F
         J_iso = J**(-2.0/dim)
@@ -149,9 +149,9 @@ class EMIHolzapfelMaterial_with_substructures:
         IIFx = df.tr(C_iso)
         I4e1 = df.inner(C_iso * e1, e1)
 
-        cond = lambda a: a #ufl.conditional(a > 0, a, 0)
+        cond = lambda a: ufl.conditional(a > 0, a, 0)
 
-        W_hat = a / (2 * b) * (df.exp(b * (IIFx - self.dim)) - 1)
+        W_hat = a / (2 * b) * (df.exp(b * (IIFx - dim)) - 1)
         W_f = a_f / (2 * b_f) * (df.exp(b_f * cond(I4e1 - 1) ** 2) - 1)
 
         return W_hat + W_f
