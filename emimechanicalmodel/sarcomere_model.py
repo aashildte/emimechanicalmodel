@@ -120,7 +120,7 @@ class SarcomereModel(CardiacModel):
 
         return angle_fn
 
-def _set_direction_vectors(self):
+    def _set_direction_vectors(self):
 
         use_spatially_varying_fibers = (self.sarcomere_angles is not None)
 
