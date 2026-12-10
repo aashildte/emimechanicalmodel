@@ -7,10 +7,11 @@
 import dolfin as df
 from mpi4py import MPI
 import numpy as np
+from scipy.spatial import cKDTree
 
 from emimechanicalmodel.cardiac_model import CardiacModel
-from emimechanicalmodel.sarcomerematerial import EMIHolzapfelMaterial_with_substructures as MaterialModel
-from emimechanicalmodel.sarcomerematerial import assign_discrete_values
+from emimechanicalmodel.sarcomere_holzapfel_material import SarcomereHolzapfelMaterial
+from emimechanicalmodel.sarcomere_holzapfel_material import assign_discrete_values
 from emimechanicalmodel.compressibility import IncompressibleMaterial, SarcomereNearlyIncompressibleMaterial
 from emimechanicalmodel.proj_fun import ProjectionFunction
 from emimechanicalmodel.emi_holzapfelmaterial import EMIHolzapfelMaterial
@@ -60,11 +61,9 @@ class SarcomereModel(CardiacModel):
         self.set_sarcomere_scaling(U)
         self.sarcomere_angles = sarcomere_angles
         self.nucleus_angles = nucleus_angles
-
         
         subdomain_map = volumes.array()  # only works for DG-0
-        mat_model = MaterialModel(U, subdomain_map, self.subdomains, self.sarcomere_scaling, **material_parameters)
-        #mat_model = EMIHolzapfelMaterial(U, subdomain_map)
+        mat_model = SarcomereHolzapfelMaterial(U, subdomain_map, self.subdomains, self.sarcomere_scaling, **material_parameters)
 
         if compressibility_model=="incompressible":
             comp_model = IncompressibleMaterial()
@@ -121,137 +120,57 @@ class SarcomereModel(CardiacModel):
         return angle_fn
 
     def _set_direction_vectors(self):
-
-        use_spatially_varying_fibers = (self.sarcomere_angles is not None)
-
-        if not use_spatially_varying_fibers:
-            if self.dim==2:
-                self.fiber_dir = df.as_vector([1., 0.])
-                self.sheet_dir = df.as_vector([0., 1.])
+        if self.sarcomere_angles is None:
+            if self.dim == 2:
+                self.fiber_dir, self.sheet_dir = df.as_vector([1., 0.]), df.as_vector([0., 1.])
             else:
-                self.fiber_dir = df.as_vector([1., 0., 0.])
-                self.sheet_dir = df.as_vector([0., 1., 0.])
+                self.fiber_dir, self.sheet_dir = df.as_vector([1., 0., 0.]), df.as_vector([0., 1., 0.])
             return
 
         angle_fn = self._compute_sarcomere_angles()
-
-        V = df.VectorFunctionSpace(self.mesh, "DG", 0)
-        fiber_dir = df.Function(V, name="Fiber direction")
-        sheet_dir = df.Function(V, name="Sheet direction")
-
-        dofmap_V = V.dofmap()
+        dofmap_Q = angle_fn.function_space().dofmap()
         angle_array = angle_fn.vector().get_local()
 
-        fiber_vec = fiber_dir.vector()
-        sheet_vec = sheet_dir.vector()
+        V = df.VectorFunctionSpace(self.mesh, "DG", 0)
+        dofmap_V = V.dofmap()
+        cells = list(df.cells(self.mesh))
+        ids = [c.index() for c in cells]
 
-        fiber_array = fiber_vec.get_local()
-        sheet_array = sheet_vec.get_local()
+        mid_x = np.array([c.midpoint().x() for c in cells])                  # position along the row
+        is_sarc = np.array([1 <= self.volumes[i] < 2000 for i in ids])
+        theta = angle_array[[dofmap_Q.cell_dofs(i)[0] for i in ids]]         # exact angle in sarcomeres
 
-        for cell in df.cells(self.mesh):
-            cell_idx = cell.index()
-            cell_dofs = dofmap_V.cell_dofs(cell_idx)
+        # sarcomere positions and angles from all processes, sorted by position
+        comm = self.mesh.mpi_comm()
+        x_ref = np.concatenate(comm.allgather(mid_x[is_sarc]))
+        a_ref = np.concatenate(comm.allgather(theta[is_sarc]))
+        order = np.argsort(x_ref)
+        x_ref, a_ref = x_ref[order], a_ref[order]
 
-            theta = angle_array[cell_idx]
-            cos_t = np.cos(theta)
-            sin_t = np.sin(theta)
-            R = np.array([[cos_t, -sin_t],
-                          [sin_t,  cos_t]])
+        # all other elements take the angle of the closest sarcomere column
+        j = np.clip(np.searchsorted(x_ref, mid_x), 1, len(x_ref) - 1)
+        nearest = np.where(np.abs(mid_x - x_ref[j - 1]) <= np.abs(x_ref[j] - mid_x), a_ref[j - 1], a_ref[j])
+        theta = np.where(is_sarc, theta, nearest)
 
-            v_fib = R @ np.array([1.0, 0.0])
-            v_sheet = R @ np.array([0.0, 1.0])
-
-            fiber_array[cell_dofs[0]] = v_fib[0]
-            fiber_array[cell_dofs[1]] = v_fib[1]
-
-            sheet_array[cell_dofs[0]] = v_sheet[0]
-            sheet_array[cell_dofs[1]] = v_sheet[1]
-
-        fiber_vec.set_local(fiber_array)
-        sheet_vec.set_local(sheet_array)
-        fiber_vec.apply("insert")
-        sheet_vec.apply("insert")
-
-        self.fiber_dir = fiber_dir
-        self.sheet_dir = sheet_dir
-        print("fiber direction set")
-
-        with df.XDMFFile(self.mesh.mpi_comm(), "fiber_direction2.xdmf") as xdmf_fiber:
-            xdmf_fiber.write(fiber_dir)
-
-        with df.XDMFFile(self.mesh.mpi_comm(), "sheet_direction2.xdmf") as xdmf_sheet:
-            xdmf_sheet.write(sheet_dir)
-
-    def _sarcomere_weight(self):
-        """DG0 function: 1 in sarcomere cells, 0 elsewhere."""
-        Q = df.FunctionSpace(self.mesh, "DG", 0)
-        weight = df.Function(Q)
-        dofmap = Q.dofmap()
-        values = weight.vector().get_local()
-        for cell in df.cells(self.mesh):
-            idx = cell.index()
-            if 1 <= self.volumes[idx] < 2000:
-                values[dofmap.cell_dofs(idx)[0]] = 1.0
-        weight.vector().set_local(values)
-        weight.vector().apply("insert")
-        return weight
-
-
-    def _set_direction_vectors_new(self, smoothing_length=None):
-        use_spatially_varying_fibers = (self.sarcomere_angles is not None)
-
-        if not use_spatially_varying_fibers:
-            if self.dim == 2:
-                self.fiber_dir = df.as_vector([1., 0.])
-                self.sheet_dir = df.as_vector([0., 1.])
-            else:
-                self.fiber_dir = df.as_vector([1., 0., 0.])
-                self.sheet_dir = df.as_vector([0., 1., 0.])
-            return
-
-        ell = smoothing_length or 5.0 * self.mesh.hmax()    # mesh units (um), placeholder default
-        DG0 = df.FunctionSpace(self.mesh, "DG", 0)
-        CG1 = df.FunctionSpace(self.mesh, "CG", 1)
-
-        def fn(space, values):
-            f = df.Function(space)
-            f.vector().set_local(values)
-            f.vector().apply("insert")
-            return f
-
-        def smooth(values):
-            u, v = df.TrialFunction(CG1), df.TestFunction(CG1)
-            a = (u * v + ell**2 * df.dot(df.grad(u), df.grad(v))) * df.dx
-            sol = df.Function(CG1)
-            df.solve(a == fn(DG0, values) * v * df.dx, sol)
-            return sol.vector().get_local()
-
-        theta = self._compute_sarcomere_angles().vector().get_local()
-        w = self._sarcomere_weight().vector().get_local()
-
-        # sarcomere orientation tensor e(x)e, averaged over sarcomere cells only
-        den = np.maximum(smooth(w), 1e-12)
-        qxx = smooth(w * np.cos(theta)**2) / den
-        qxy = smooth(w * np.cos(theta) * np.sin(theta)) / den
-        qyy = smooth(w * np.sin(theta)**2) / den
-        th = 0.5 * np.arctan2(2 * qxy, qxx - qyy)
-
-        V = df.VectorFunctionSpace(self.mesh, "CG", 1)
-        assign = df.FunctionAssigner(V, [CG1, CG1]).assign
         fiber_dir = df.Function(V, name="Fiber direction")
         sheet_dir = df.Function(V, name="Sheet direction")
-        assign(fiber_dir, [fn(CG1, np.cos(th)), fn(CG1, np.sin(th))])
-        assign(sheet_dir, [fn(CG1, -np.sin(th)), fn(CG1, np.cos(th))])   # 90 degrees from the fiber
+        dofs = np.array([dofmap_V.cell_dofs(i) for i in ids])
+        fiber, sheet = fiber_dir.vector().get_local(), sheet_dir.vector().get_local()
+        fiber[dofs[:, 0]], fiber[dofs[:, 1]] = np.cos(theta), np.sin(theta)
+        sheet[dofs[:, 0]], sheet[dofs[:, 1]] = -np.sin(theta), np.cos(theta)    # 90 degrees from the fiber
+        for fn_, arr in ((fiber_dir, fiber), (sheet_dir, sheet)):
+            fn_.vector().set_local(arr)
+            fn_.vector().apply("insert")
 
-        self.fiber_dir = fiber_dir
-        self.sheet_dir = sheet_dir
+        self.fiber_dir, self.sheet_dir = fiber_dir, sheet_dir
         print("fiber direction set")
 
         with df.XDMFFile(self.mesh.mpi_comm(), "fiber_direction2.xdmf") as xdmf_fiber:
             xdmf_fiber.write(fiber_dir)
         with df.XDMFFile(self.mesh.mpi_comm(), "sheet_direction2.xdmf") as xdmf_sheet:
             xdmf_sheet.write(sheet_dir)
-     
+
+
     def set_subdomains(self, volumes):
         mesh = volumes.mesh()
         mpi_comm = MPI.COMM_WORLD

@@ -349,7 +349,7 @@ class CardiacModel(ABC):
 
         if self.dim == 2:
             # 3D axisymmetric assumption: Z-axis widens identically to Y-axis
-            F33 = F[1, 1]   #df.sqrt(1.0 / F[0, 0])
+            F33 = df.sqrt(1.0 / F[0, 0])
             
             F_3d = df.as_tensor([[ F[0, 0], F[0, 1], 0],
                               [ F[1, 0], F[1, 1], 0],

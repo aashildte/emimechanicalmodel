@@ -147,13 +147,13 @@ def read_cl_args():
 
 time = np.linspace(0, time_max, num_time_steps)  # ms
 active_values = compute_active_component(time)
-active_values *= 100*tension_scale
+active_values *= 150*tension_scale
 
 peak_index = np.argmax(active_values)
 # load mesh, subdomains
 
 mesh, volumes, angles = load_mesh_sarcomere(mesh_file, verbose)
-angles = np.load("fields/sarcomere_angles_per_myofibril.npy")
+#angles = np.load("fields/sarcomere_angles_per_myofibril.npy")
 #angles = np.load("fields/sarcomere_angles_random.npy")
 
 nucleus_angles = np.load(mesh_file.split(".")[0] + "_nuclei_angles.npy", allow_pickle=True).item()["angles"]
@@ -161,14 +161,16 @@ nucleus_angles = np.load(mesh_file.split(".")[0] + "_nuclei_angles.npy", allow_p
 enable_monitor = True  # save output if != None
 
 material_params = {
-        "a_i_sarcomeres" : 5.0*sarcomere_scale,
-        "a_if_sarcomeres" : 5.0*sarcomere_scale,
-        "a_i_zlines": 375.0*zline_scale,
-        "a_i_connections" : 5.0*connections_scale,
-        "a_i_cytoskeleton" : 2.0*cytoskeleton_scale,
-        "a_if_cytoskeleton" : 5.0*cytoskeleton_scale,
-        "a_i_nucleus" : 20.0*nucleus_scale,
-        }
+    "a_i_sarcomeres" : 5.0*sarcomere_scale,
+    "a_if_sarcomeres" : 5.0*sarcomere_scale,
+    "a_i_zlines": 375.0*zline_scale,
+    "a_t_zlines": 25.0*zline_scale,
+    "a_i_connections" : 5.0*connections_scale,
+    "a_t_connections": 25.0*connections_scale,
+    "a_i_cytoskeleton" : 1.0*cytoskeleton_scale,
+    "a_if_cytoskeleton" : 5.0*cytoskeleton_scale,
+    "a_i_nucleus" : 20.0*nucleus_scale,
+}
 
 model = SarcomereModel(
     mesh,

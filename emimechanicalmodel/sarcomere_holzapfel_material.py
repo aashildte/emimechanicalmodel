@@ -32,11 +32,6 @@ def assign_discrete_values(function, subdomain_map, subdomain_value_min, subdoma
         value_e: to be assigned to omega_e
 
     """
-    #function.vector()[:] = np.where(np.logical_and(subdomain_map >= subdomain_value_min, subdomain_map <= subdomain_value_max),
-    #    1,
-    #    0,
-    #)
-
     mask = np.logical_and(subdomain_map >= subdomain_value_min, subdomain_map <= subdomain_value_max)
     local = function.vector().get_local().copy()
     local[:] = 0
@@ -46,11 +41,16 @@ def assign_discrete_values(function, subdomain_map, subdomain_value_min, subdoma
 
 
 
-class EMIHolzapfelMaterial_with_substructures:
+class SarcomereHolzapfelMaterial:
     """
 
     Adaption of Holzapfel material model to the EMI framework; simply let all material parameters
     be discrete functions, assigned to be zero for anisotropic terms.
+
+    Strain energy terms:
+      - isotropic term (all subdomains)
+      - fiber direction term: sarcomeres (only when stretched), cytoskeleton and connections (always)
+      - transverse direction term: Z-lines and connections (always)
 
     Args:
         U - function space for discrete function; DG-0 is a good choice
@@ -67,16 +67,17 @@ class EMIHolzapfelMaterial_with_substructures:
         sarcomere_scaling,
         a_i_sarcomeres=df.Constant(5.0),
         a_if_sarcomeres=df.Constant(5.0),
-        a_i_zlines=df.Constant(60.0),
+        a_i_zlines=df.Constant(375.0),
         a_i_cytoskeleton=df.Constant(1.0),
         a_if_cytoskeleton=df.Constant(5.0),
         a_i_connections=df.Constant(5.0),
         a_i_nucleus=df.Constant(10.0),
         a_e=df.Constant(1.0),
-        b_i=df.Constant(15.0),
+        a_t_connections=df.Constant(100.0),
+        a_t_zlines=df.Constant(100.0),
+        b=df.Constant(15.0),
         b_f=df.Constant(15.0),
-        b_i_connections=df.Constant(30.0),
-        b_i_zlines=df.Constant(20.0),
+        b_t=df.Constant(15.0),
     ):
         self.subdomain_map = subdomain_map
         self.subdomains = subdomains
@@ -104,6 +105,7 @@ class EMIHolzapfelMaterial_with_substructures:
         print("subdomains: ", subdomains)
         assert sum(total) == len(total), "Error: A part of the domain is not assigned material properties."
         
+        # isotropic term
         a = (
             a_i_sarcomeres    * sarcomere_scaling
           + a_i_zlines        * xi_zlines
@@ -113,32 +115,25 @@ class EMIHolzapfelMaterial_with_substructures:
           + a_e               * xi_ECM
         )
 
-        a_f = (
-          a_if_sarcomeres   * sarcomere_scaling
-          + a_if_cytoskeleton * xi_cytoskeleton
+        a_f_cond = a_if_sarcomeres * sarcomere_scaling
+
+        a_f_always = (
+            a_if_cytoskeleton * xi_cytoskeleton
           + a_if_cytoskeleton * xi_connections
         )
-        
-        b = (
-            b_i               * xi_sarcomeres
-          + b_i_zlines        * xi_zlines
-          + b_i               * xi_cytoskeleton
-          + b_i_connections   * xi_connections
-          + b_i               * xi_nucleus
-          + b_i               * xi_ECM
-        )
 
-        self.a, self.b, self.a_f, self.b_f = a, b, a_f, b_f
+        a_trans = a_t_zlines * xi_zlines + a_t_connections * xi_connections
+
+        self.a, self.b, self.b_f = a, b, b_f
+        self.a_f_cond, self.a_f_always = a_f_cond, a_f_always
+        self.a_t, self.b_t = a_trans, b_t
 
     
     def get_strain_energy_term(self, F, e1=df.as_vector([1.0, 0.0, 0.0])):
 
-        a, b, a_f, b_f = (
-            self.a,
-            self.b,
-            self.a_f,
-            self.b_f,
-        )
+        a, b, b_f = self.a, self.b, self.b_f
+        a_f_cond, a_f_always = self.a_f_cond, self.a_f_always
+        a_t, b_t = self.a_t, self.b_t
 
         dim = 3          # for F a 3x3 tensor
         J = df.det(F)
@@ -146,12 +141,23 @@ class EMIHolzapfelMaterial_with_substructures:
         J_iso = J**(-2.0/dim)
         C_iso = J_iso * C
 
+        # unit fiber direction, and the transverse direction exactly 90 degrees from it
+        e1 = e1 / df.sqrt(df.inner(e1, e1))
+        e2 = df.as_vector([-e1[1], e1[0], 0.0])
+
         IIFx = df.tr(C_iso)
-        I4e1 = df.inner(C_iso * e1, e1)
+        I4f = df.inner(C_iso * e1, e1)
+        I4t = df.inner(C_iso * e2, e2)
 
-        cond = lambda a: ufl.conditional(a > 0, a, 0)
+        cond = lambda x: ufl.conditional(x > 0, x, 0)
 
+        # isotropic term
         W_hat = a / (2 * b) * (df.exp(b * (IIFx - dim)) - 1)
-        W_f = a_f / (2 * b_f) * (df.exp(b_f * cond(I4e1 - 1) ** 2) - 1)
+        # fiber direction: sarcomeres, only when stretched
+        W_f_sarcomeres = a_f_cond / (2 * b_f) * (df.exp(b_f * cond(I4f - 1) ** 2) - 1)
+        # fiber direction: cytoskeleton and connections, always
+        W_f_other = a_f_always / (2 * b_f) * (df.exp(b_f * (I4f - 1) ** 2) - 1)
+        # transverse direction: Z-lines and connections, always
+        W_t = a_t / (2 * b_t) * (df.exp(b_t * (I4t - 1) ** 2) - 1)
 
-        return W_hat + W_f
+        return W_hat + W_f_sarcomeres + W_f_other + W_t
