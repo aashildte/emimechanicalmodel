@@ -40,7 +40,6 @@ class SarcomereModel(CardiacModel):
         volumes,
         experiment,
         sarcomere_angles=None,
-        nucleus_angles=None,
         material_model="holzapfel",
         material_parameters={},
         active_model="active_strain",
@@ -60,7 +59,6 @@ class SarcomereModel(CardiacModel):
         self.set_subdomains(volumes)
         self.set_sarcomere_scaling(U)
         self.sarcomere_angles = sarcomere_angles
-        self.nucleus_angles = nucleus_angles
         
         subdomain_map = volumes.array()  # only works for DG-0
         mat_model = SarcomereHolzapfelMaterial(U, subdomain_map, self.subdomains, self.sarcomere_scaling, **material_parameters)
@@ -108,11 +106,6 @@ class SarcomereModel(CardiacModel):
                 angle_array[dof] = sarcomere_angles[subdomain_id - 1]
             else:
                 angle_array[dof] = 0.0
-
-            if subdomain_id == 4001:
-                angle_array[dof] = nucleus_angles[0]
-            elif subdomain_id == 4002:
-                angle_array[dof] = nucleus_angles[1]
 
         angle_fn.vector().set_local(angle_array)
         angle_fn.vector().apply("insert")

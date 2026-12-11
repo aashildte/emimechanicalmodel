@@ -66,7 +66,6 @@ def evaluate_model(model, active_transient):
 def init_model(isometric, X, mesh_file):
     
     mesh, volumes, angles = load_mesh_sarcomere(mesh_file)
-    nucleus_angles = np.load(mesh_file.split(".")[0] + "_nuclei_angles.npy", allow_pickle=True).item()["angles"]
     
     sarcomere_scale, zline_scale, cytoskeleton_scale, connections_scale, nucleus_scale = X
     """
@@ -96,7 +95,6 @@ def init_model(isometric, X, mesh_file):
         mesh,
         volumes,
         sarcomere_angles=angles,
-        nucleus_angles=nucleus_angles,
         material_parameters=material_params,
         experiment="contraction",
         active_model="active_stress",

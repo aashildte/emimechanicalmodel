@@ -33,7 +33,8 @@ def read_cl_args():
 
     add_default_arguments(parser)
     add_active_arguments(parser)
-    
+    parser.set_defaults(mesh_file="meshes/sarcomere/cell_geometries_more/cell_0_with_1_nuclei.h5")
+
     parser.add_argument("--remap-connections",
             action="store_true",
             default=False)
@@ -156,8 +157,6 @@ mesh, volumes, angles = load_mesh_sarcomere(mesh_file, verbose)
 #angles = np.load("fields/sarcomere_angles_per_myofibril.npy")
 #angles = np.load("fields/sarcomere_angles_random.npy")
 
-nucleus_angles = np.load(mesh_file.split(".")[0] + "_nuclei_angles.npy", allow_pickle=True).item()["angles"]
-
 enable_monitor = True  # save output if != None
 
 material_params = {
@@ -176,7 +175,6 @@ model = SarcomereModel(
     mesh,
     volumes,
     sarcomere_angles=angles,
-    nucleus_angles=nucleus_angles,
     material_parameters=material_params,
     experiment="contraction",
     active_model="active_stress",
@@ -184,6 +182,7 @@ model = SarcomereModel(
     verbose=verbose,
     isometric=isometric,
 )
+
 #df.File("fields/fiber_dir_sarcomere_angles_random.pvd") << model.fiber_dir
 #with df.XDMFFile(mesh.mpi_comm(), "fields2/fiber_dir_sarcomere_angles_original.xdmf") as xdmf_sheet:
 #    U2 = df.VectorFunctionSpace(mesh, "DG", 0)

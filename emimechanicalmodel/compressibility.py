@@ -16,7 +16,7 @@ except ModuleNotFoundError:
     import ufl_legacy as ufl
 
 
-def assign_discrete_values(function, subdomain_map, subdomain_value_min, subdomain_value_max):
+def assign_discrete_values_DONOTUSE(function, subdomain_map, subdomain_value_min, subdomain_value_max):
     """
 
     Assigns function values to a function based on a subdomain map;
@@ -113,7 +113,6 @@ class EMINearlyIncompressibleMaterial(NearlyIncompressibleMaterial):
         assign_discrete_values(xi_e, subdomain_map, 0, 1)
 
         self.kappa = kappa_i * xi_i + kappa_e * xi_e
-
 
 
 class SarcomereNearlyIncompressibleMaterial(NearlyIncompressibleMaterial):
